@@ -2111,51 +2111,6 @@ async def test_create_virtual_dataset_success(mcp_server: object) -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_virtual_dataset_currency_calculated_column(
-    mcp_server: object,
-) -> None:
-    """A calculated column from the same request can hold the currency."""
-    dataset = _make_mock_virtual_dataset(
-        id=22, table_name="Payments", column_names=["amount"]
-    )
-    command = MagicMock()
-    command.run.return_value = dataset
-
-    with (
-        patch(
-            "superset.commands.dataset.create.CreateDatasetCommand",
-            return_value=command,
-        ),
-        patch(
-            "superset.commands.dataset.update.UpdateDatasetCommand",
-            return_value=command,
-        ) as update_cls,
-        patch(
-            "superset.mcp_service.utils.url_utils.get_superset_base_url",
-            return_value="http://localhost:8088",
-        ),
-    ):
-        async with Client(mcp_server) as client:
-            result = await client.call_tool(
-                "create_virtual_dataset",
-                {
-                    "request": {
-                        "database_id": 1,
-                        "sql": "SELECT amount FROM payments",
-                        "dataset_name": "Payments",
-                        "currency_code_column": "currency",
-                        "calculated_columns": [
-                            {"column_name": "currency", "expression": "'USD'"}
-                        ],
-                    }
-                },
-            )
-
-    assert json.loads(result.content[0].text)["warnings"] == []
-    assert update_cls.call_args.args[1]["currency_code_column"] == "currency"
-
-
-@pytest.mark.asyncio
 async def test_create_virtual_dataset_db_not_found(mcp_server: object) -> None:
     """When the database ID does not exist, CreateDatasetCommand raises
     DatasetInvalidError containing DatabaseNotFoundValidationError."""

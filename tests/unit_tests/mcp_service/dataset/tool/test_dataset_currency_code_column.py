@@ -26,6 +26,7 @@ import pytest
 from fastmcp import Client
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
@@ -56,7 +57,8 @@ async def test_virtual_dataset_currency_code_column_round_trip(
     session: Session, tmp_path: Path
 ) -> None:
     """The currency column is stored on create, returned and updated, and an
-    unknown one neither fails the creation nor is stored."""
+    unknown one, or one that cannot be saved, neither fails the creation nor is
+    stored."""
     from superset.connectors.sqla.models import SqlaTable
     from superset.daos.database import DatabaseDAO
     from superset.daos.dataset import DatasetDAO
@@ -109,6 +111,24 @@ async def test_virtual_dataset_currency_code_column_round_trip(
                 dataset_name="payments_without_currency",
                 currency_code_column="missing",
             )
+            calculated = await call(
+                client,
+                "create_virtual_dataset",
+                database_id=database_id,
+                sql="SELECT 1 AS amount",
+                dataset_name="payments_calculated_currency",
+                currency_code_column="currency",
+                calculated_columns=[{"column_name": "currency", "expression": "'USD'"}],
+            )
+            with patch.object(DatasetDAO, "update", side_effect=SQLAlchemyError()):
+                unsaved = await call(
+                    client,
+                    "create_virtual_dataset",
+                    database_id=database_id,
+                    sql="SELECT 1 AS amount, 'USD' AS currency",
+                    dataset_name="payments_currency_not_saved",
+                    currency_code_column="currency",
+                )
             info = await call(client, "get_dataset_info", identifier=created["id"])
             updated = await call(
                 client,
@@ -123,6 +143,10 @@ async def test_virtual_dataset_currency_code_column_round_trip(
     assert "total" in {metric["metric_name"] for metric in info["metrics"]}
     assert unknown["error"] is None
     assert "currency_code_column was not set" in unknown["warnings"][0]
+    assert calculated["warnings"] == []
+    assert unsaved["error"] is None
+    assert unsaved["id"] is not None
+    assert "currency_code_column was not set" in unsaved["warnings"][0]
     assert updated["error"] is None
 
     session.expire_all()
@@ -130,4 +154,9 @@ async def test_virtual_dataset_currency_code_column_round_trip(
         dataset.table_name: dataset.currency_code_column
         for dataset in session.query(SqlaTable)
     }
-    assert stored == {"payments": "paid_in", "payments_without_currency": None}
+    assert stored == {
+        "payments": "paid_in",
+        "payments_without_currency": None,
+        "payments_calculated_currency": "currency",
+        "payments_currency_not_saved": None,
+    }
